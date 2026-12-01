@@ -119,7 +119,8 @@ def call_google_apps_script(endpoint, token, action, **payload):
     response = requests.post(
         endpoint,
         json={"token": token, "action": action, **payload},
-        timeout=30,
+        # * 12011125 修正延長連線與讀取逾時
+        timeout=(10, 60),
     )
     response.raise_for_status()
     result = response.json()
@@ -446,14 +447,21 @@ if "activity_data_loaded" not in st.session_state:
             activity, st.session_state[state_key]
         )
     if google_sheets_configured:
-        sheet_summary = load_annual_summary_from_sheet(
-            google_apps_script_url, google_apps_script_token
-        )
-        if sheet_summary is not None:
-            st.session_state.update(
-                load_activity_data_from_summary(sheet_summary)
+        try:
+            sheet_summary = load_annual_summary_from_sheet(
+                google_apps_script_url, google_apps_script_token
             )
-        st.session_state.sync_google_sheets_pending = True
+        except (requests.exceptions.RequestException, RuntimeError) as error:
+            st.warning(
+                "目前無法讀取 Google 試算表，先顯示本機資料。"
+                f"雲端錯誤：{error}。請稍後重新整理以重試。"
+            )
+        else:
+            if sheet_summary is not None:
+                st.session_state.update(
+                    load_activity_data_from_summary(sheet_summary)
+                )
+            st.session_state.sync_google_sheets_pending = True
     st.session_state.activity_data_loaded = True
 
 pending_save_message = None
@@ -1197,22 +1205,42 @@ with tab7:
       total_column = f"{activity}總計"
       annual_category_totals[total_column] = annual_summary[columns].sum(axis=1)
 
+  sync_error = st.session_state.get("google_sheets_sync_error")
+  if sync_error:
+      st.warning(
+          "本機資料已保留，但 Google 試算表同步失敗："
+          f"{sync_error}"
+      )
+      if st.button("重新同步至 Google Sheets", key="retry_google_sheets_sync"):
+          st.session_state.sync_google_sheets_pending = True
+          st.session_state.google_sheets_sync_error = None
+
   if pending_save_message and google_sheets_configured:
       st.session_state.sync_google_sheets_pending = True
   if st.session_state.get("sync_google_sheets_pending", False):
-      sync_dashboard_to_google_sheets(
-          google_apps_script_url,
-          google_apps_script_token,
-          annual_summary,
-          annual_category_totals,
-      )
-      st.session_state.sync_google_sheets_pending = False
-      if pending_save_message:
-          st.success(
-              f"成功儲存並同步 {pending_save_message} 至 Google Sheets。"
+      try:
+          sync_dashboard_to_google_sheets(
+              google_apps_script_url,
+              google_apps_script_token,
+              annual_summary,
+              annual_category_totals,
+          )
+      except (requests.exceptions.RequestException, RuntimeError) as error:
+          st.session_state.sync_google_sheets_pending = False
+          st.session_state.google_sheets_sync_error = str(error)
+          st.warning(
+              "本機資料已保留，但 Google 試算表同步失敗："
+              f"{error}"
           )
       else:
-          st.info("年度報表已同步至 Google Sheets。")
+          st.session_state.sync_google_sheets_pending = False
+          st.session_state.google_sheets_sync_error = None
+          if pending_save_message:
+              st.success(
+                  f"成功儲存並同步 {pending_save_message} 至 Google Sheets。"
+              )
+          else:
+              st.info("年度報表已同步至 Google Sheets。")
   elif pending_save_message:
       st.warning(
           f"已儲存 {pending_save_message} 至本機，但尚未同步到 Google Sheets。"
