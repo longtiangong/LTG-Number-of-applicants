@@ -276,8 +276,9 @@ st.set_page_config(
     page_title="龍天宮歷年活動報名人數系統", page_icon="🏮", layout="wide"
 )
 
-app_version = "V20261104"
-st.title(f"🏮 龍天宮歷年活動報名人數統計與分佈系統（{app_version}）")
+# app_version = "V20261104"
+# st.title(f"🏮 龍天宮歷年活動報名人數統計與分佈系統（{app_version}）")
+st.title(f"🏮 龍天宮歷年活動報名人數統計與分佈系統")
 import hmac  # 建議放在檔案最上方的 import 區塊
 
 # ==================== Admin 密碼驗證 ====================
