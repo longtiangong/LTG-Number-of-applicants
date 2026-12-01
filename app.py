@@ -147,7 +147,7 @@ def get_activity_year_counts(dataframe, year, count_columns):
 
 # * 12011300 修改無法讀取 Google 試算表
 def call_google_apps_script(endpoint, token, action, **payload):
-    request_timeout = (10, 30) if action == "load" else (10, 60)
+    request_timeout = (5, 10) if action == "load" else (10, 60)
     response = requests.post(
         endpoint,
         json={"token": token, "action": action, **payload},
