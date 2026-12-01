@@ -1413,7 +1413,7 @@ with tab7:
                   width="stretch",
                   key=f"dashboard_{side}_breakdown",
               )
-[cite: 1]
+
 
 ### 本次調整重點
 # * **調整讀取逾時時間**：將 `call_google_apps_script` 中 `action == "load"` 的 `timeout` 從 `(5, 10)` 調整為 `(10, 30)`，降低 GAS 冷啟動或短暫回應慢導致的讀取逾時機率（並整理頂部 `import hmac` 位置）[cite: 1]。
