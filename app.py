@@ -120,7 +120,7 @@ def call_google_apps_script(endpoint, token, action, **payload):
         endpoint,
         json={"token": token, "action": action, **payload},
         # * 12011125 修正延長連線與讀取逾時
-        timeout=(10, 60),
+        timeout=(5, 10) if action == "load" else (10, 60),
     )
     response.raise_for_status()
     result = response.json()
