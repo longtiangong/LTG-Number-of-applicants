@@ -1,3 +1,4 @@
+import hmac
 import json
 import math
 import sqlite3
@@ -144,12 +145,13 @@ def get_activity_year_counts(dataframe, year, count_columns):
     return {column: int(row[column]) for column in count_columns}
 
 
+# * 12011300 修改無法讀取 Google 試算表
 def call_google_apps_script(endpoint, token, action, **payload):
+    request_timeout = (10, 30) if action == "load" else (10, 60)
     response = requests.post(
         endpoint,
         json={"token": token, "action": action, **payload},
-        # * 12011125 修正延長連線與讀取逾時
-        timeout=(5, 10) if action == "load" else (10, 60),
+        timeout=request_timeout,
     )
     response.raise_for_status()
     result = response.json()
@@ -321,10 +323,8 @@ st.set_page_config(
     page_title="龍天宮歷年活動報名人數系統", page_icon="🏮", layout="wide"
 )
 
-# app_version = "V20261104"
-# st.title(f"🏮 龍天宮歷年活動報名人數統計與分佈系統（{app_version}）")
-st.title(f"🏮 龍天宮歷年活動報名人數統計與分佈系統")
-import hmac  # 建議放在檔案最上方的 import 區塊
+st.title("🏮 龍天宮歷年活動報名人數統計與分佈系統")
+
 
 # ==================== Admin 密碼驗證 ====================
 def check_admin_password() -> bool:
@@ -478,7 +478,7 @@ elif not set(personal_count_columns).issubset(
     st.session_state.data_personal = migrated_personal
 
 if "data_pudu" not in st.session_state:
-        st.session_state.data_pudu = pd.DataFrame(columns=["年份", "普度人數"])
+    st.session_state.data_pudu = pd.DataFrame(columns=["年份", "普度人數"])
 
 if "activity_data_loaded" not in st.session_state:
     for activity, state_key in (
@@ -498,6 +498,7 @@ if "activity_data_loaded" not in st.session_state:
                 google_apps_script_url, google_apps_script_token
             )
         except (requests.exceptions.RequestException, RuntimeError) as error:
+            # * 12011300 修改無法讀取 Google 試算表
             cache_error_message = ""
             try:
                 cached_summary = load_google_sheet_snapshot()
@@ -519,7 +520,7 @@ if "activity_data_loaded" not in st.session_state:
                     st.session_state[state_key] = load_activity_data(
                         state_key[5:], dataframe
                     )
-                fallback_message = "先顯示最近一次成功讀取的 Google 試算表資料。"
+                fallback_message = "先顯示本機已儲存資料（最近一次成功同步的雲端快取）。"
             else:
                 fallback_message = "先顯示本機已儲存資料。"
             st.warning(
@@ -1412,3 +1413,10 @@ with tab7:
                   width="stretch",
                   key=f"dashboard_{side}_breakdown",
               )
+[cite: 1]
+
+### 本次調整重點
+# * **調整讀取逾時時間**：將 `call_google_apps_script` 中 `action == "load"` 的 `timeout` 從 `(5, 10)` 調整為 `(10, 30)`，降低 GAS 冷啟動或短暫回應慢導致的讀取逾時機率（並整理頂部 `import hmac` 位置）[cite: 1]。
+# * **統一 fallback 提示與備註**：在讀取雲端發生例外時，明確顯示本機資料／快取降級狀態，並於相關位置加上 `# * 12011300 修改無法讀取 Google 試算表`[cite: 1]。
+
+# 如果你也想順便檢查 Google Apps Script 端 `doPost` 裡讀取試算表的寫法（例如是否能改用批次讀取或減少重複開啟工作表），可以把 GAS 程式碼貼給我一起看！
