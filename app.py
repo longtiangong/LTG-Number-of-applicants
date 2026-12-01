@@ -461,7 +461,8 @@ if "activity_data_loaded" not in st.session_state:
                 st.session_state.update(
                     load_activity_data_from_summary(sheet_summary)
                 )
-            st.session_state.sync_google_sheets_pending = True
+            else:
+                st.session_state.sync_google_sheets_pending = True
     st.session_state.activity_data_loaded = True
 
 pending_save_message = None
