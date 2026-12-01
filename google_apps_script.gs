@@ -31,6 +31,9 @@ const CATEGORY_HEADERS = [
   "普度總計",
 ];
 
+const LOAD_CACHE_KEY = "ANNUAL_SUMMARY_CACHE_V1";
+const LOAD_CACHE_TTL_SECONDS = 120;
+
 function doPost(event) {
   try {
     const request = JSON.parse(event.postData.contents);
@@ -39,7 +42,7 @@ function doPost(event) {
     if (request.action === "load") {
       return jsonOutput_({
         ok: true,
-        annual_summary: readAnnualSummary_(),
+        annual_summary: readAnnualSummaryCached_(),
       });
     }
 
@@ -52,6 +55,7 @@ function doPost(event) {
         request.category_totals,
         CATEGORY_HEADERS,
       );
+      CacheService.getScriptCache().remove(LOAD_CACHE_KEY);
       return jsonOutput_({ ok: true });
     }
 
@@ -62,6 +66,22 @@ function doPost(event) {
       error: String(error && error.message ? error.message : error),
     });
   }
+}
+
+function readAnnualSummaryCached_() {
+  const cache = CacheService.getScriptCache();
+  const cachedRaw = cache.get(LOAD_CACHE_KEY);
+  if (cachedRaw !== null) {
+    return JSON.parse(cachedRaw);
+  }
+
+  const summary = readAnnualSummary_();
+  cache.put(
+    LOAD_CACHE_KEY,
+    JSON.stringify(summary),
+    LOAD_CACHE_TTL_SECONDS,
+  );
+  return summary;
 }
 
 function authorize_(providedToken) {
