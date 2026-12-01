@@ -53,6 +53,14 @@ def open_data_store():
                 )
                 """
             )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS google_sheet_snapshot (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    values_json TEXT NOT NULL
+                )
+                """
+            )
             yield connection
 
 
@@ -106,6 +114,27 @@ def save_activity_year(activity, dataframe, year):
         )
 
 
+# * 12011235增加快照
+def save_google_sheet_snapshot(dataframe):
+    snapshot = json.dumps(
+        {
+            "headers": dataframe.columns.tolist(),
+            "rows": dataframe.values.tolist(),
+        },
+        ensure_ascii=False,
+    )
+    with open_data_store() as connection:
+        connection.execute(
+            """
+            INSERT INTO google_sheet_snapshot (id, values_json)
+            VALUES (1, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                values_json = excluded.values_json
+            """,
+            (snapshot,),
+        )
+
+
 # *修改不保留預設值：新增函式 get_activity_year_counts
 def get_activity_year_counts(dataframe, year, count_columns):
     matching_rows = dataframe.loc[dataframe["年份"] == year]
@@ -137,7 +166,17 @@ def load_annual_summary_from_sheet(endpoint, token):
     if sheet_data is None:
         return None
 
-    headers = sheet_data["headers"]
+    return normalize_annual_summary(sheet_data["headers"], sheet_data["rows"])
+
+
+def load_activity_data_from_summary(annual_summary):
+    return {
+        state_key: annual_summary[["年份", *columns]].copy()
+        for state_key, columns in SHEET_ACTIVITY_COLUMNS.items()
+    }
+
+
+def normalize_annual_summary(headers, rows):
     required_columns = [
         "年份",
         *dict.fromkeys(
@@ -153,7 +192,7 @@ def load_annual_summary_from_sheet(endpoint, token):
             f"{'、'.join(sorted(missing_columns))}"
         )
 
-    dataframe = pd.DataFrame(sheet_data["rows"], columns=headers)
+    dataframe = pd.DataFrame(rows, columns=headers)
     dataframe = dataframe.loc[dataframe["年份"].astype(str).str.strip() != ""]
     for column in required_columns:
         dataframe[column] = pd.to_numeric(dataframe[column], errors="raise")
@@ -165,11 +204,17 @@ def load_annual_summary_from_sheet(endpoint, token):
     )
 
 
-def load_activity_data_from_summary(annual_summary):
-    return {
-        state_key: annual_summary[["年份", *columns]].copy()
-        for state_key, columns in SHEET_ACTIVITY_COLUMNS.items()
-    }
+def load_google_sheet_snapshot():
+    with open_data_store() as connection:
+        record = connection.execute(
+            "SELECT values_json FROM google_sheet_snapshot WHERE id = 1"
+        ).fetchone()
+
+    if record is None:
+        return None
+
+    snapshot = json.loads(record[0])
+    return normalize_annual_summary(snapshot["headers"], snapshot["rows"])
 
 
 def sync_dashboard_to_google_sheets(
@@ -453,15 +498,47 @@ if "activity_data_loaded" not in st.session_state:
                 google_apps_script_url, google_apps_script_token
             )
         except (requests.exceptions.RequestException, RuntimeError) as error:
+            cache_error_message = ""
+            try:
+                cached_summary = load_google_sheet_snapshot()
+            except (
+                sqlite3.Error,
+                json.JSONDecodeError,
+                KeyError,
+                TypeError,
+                ValueError,
+            ) as cache_error:
+                cached_summary = None
+                cache_error_message = f"本機雲端快取也無法讀取：{cache_error}。"
+
+            if cached_summary is not None:
+                cached_activity_data = load_activity_data_from_summary(
+                    cached_summary
+                )
+                for state_key, dataframe in cached_activity_data.items():
+                    st.session_state[state_key] = load_activity_data(
+                        state_key[5:], dataframe
+                    )
+                fallback_message = "先顯示最近一次成功讀取的 Google 試算表資料。"
+            else:
+                fallback_message = "先顯示本機已儲存資料。"
             st.warning(
-                "目前無法讀取 Google 試算表，先顯示本機資料。"
-                f"雲端錯誤：{error}。請稍後重新整理以重試。"
+                f"目前無法讀取 Google 試算表，{fallback_message}"
+                f"{cache_error_message}雲端錯誤：{error}"
             )
         else:
             if sheet_summary is not None:
+                activity_data = load_activity_data_from_summary(sheet_summary)
                 st.session_state.update(
-                    load_activity_data_from_summary(sheet_summary)
+                    activity_data
                 )
+                try:
+                    save_google_sheet_snapshot(sheet_summary)
+                except sqlite3.Error as error:
+                    st.warning(
+                        "已成功讀取 Google 試算表，但無法更新本機快取："
+                        f"{error}"
+                    )
             else:
                 st.session_state.sync_google_sheets_pending = True
     st.session_state.activity_data_loaded = True
@@ -520,7 +597,7 @@ with tab1:
       pending_save_message = f"{year_jg} 年正月祭改資料"
 
   st.subheader("📊 正月祭改報名人數總覽表")
-  st.dataframe(st.session_state.data_jg, use_container_width=True)
+  st.dataframe(st.session_state.data_jg, width="stretch")
 
   # 畫曲線圖
   df_jg = st.session_state.data_jg
@@ -546,7 +623,7 @@ with tab1:
       "jg",
       [("count", "祭改人數", df_jg, ["祭改人數"], None)],
   )
-  st.plotly_chart(fig_jg, use_container_width=True)
+  st.plotly_chart(fig_jg, width="stretch")
 
 # ==================== 2. 正月光明燈及太歲 ====================
 with tab2:
@@ -622,7 +699,7 @@ with tab2:
       pending_save_message = f"{year_light} 年光明燈與太歲資料"
 
   st.subheader("📊 光明燈及太歲報名人數總覽表")
-  st.dataframe(st.session_state.data_light, use_container_width=True)
+  st.dataframe(st.session_state.data_light, width="stretch")
 
   df_light = st.session_state.data_light
 
@@ -670,7 +747,7 @@ with tab2:
           ("500", "500元光明燈人數", df_light, ["500元光明燈"], True),
       ],
   )
-  st.plotly_chart(fig_light, use_container_width=True)
+  st.plotly_chart(fig_light, width="stretch")
 
   # 圖表 2：太歲雙Y軸曲線圖
   fig_taisu = make_subplots(specs=[[{"secondary_y": True}]])
@@ -716,7 +793,7 @@ with tab2:
           ("500", "500元太歲人數", df_light, ["500元太歲"], True),
       ],
   )
-  st.plotly_chart(fig_taisu, use_container_width=True)
+  st.plotly_chart(fig_taisu, width="stretch")
 
 # ==================== 3. 正月年斗 ====================
 with tab3:
@@ -794,7 +871,7 @@ with tab3:
       pending_save_message = f"{year_dou} 年年斗資料"
 
   st.subheader("📊 年斗報名人數總覽表")
-  st.dataframe(st.session_state.data_dou, use_container_width=True)
+  st.dataframe(st.session_state.data_dou, width="stretch")
 
   df_dou = st.session_state.data_dou
   fig_dou = go.Figure()
@@ -849,7 +926,7 @@ with tab3:
           None,
       )],
   )
-  st.plotly_chart(fig_dou, use_container_width=True)
+  st.plotly_chart(fig_dou, width="stretch")
 
 # ==================== 4. 三月全家補運及補財庫 ====================
 with tab4:
@@ -905,7 +982,7 @@ with tab4:
       pending_save_message = f"{year_m} 年三月全家補運及補財庫資料"
 
   st.subheader("📊 三月全家補運及補財庫報名人數總覽表")
-  st.dataframe(st.session_state.data_march, use_container_width=True)
+  st.dataframe(st.session_state.data_march, width="stretch")
 
   df_march = st.session_state.data_march
   fig_march = make_subplots(specs=[[{"secondary_y": True}]])
@@ -954,7 +1031,7 @@ with tab4:
           ("wealth", "補財庫人數", df_march, ["補財庫人數"], True),
       ],
   )
-  st.plotly_chart(fig_march, use_container_width=True)
+  st.plotly_chart(fig_march, width="stretch")
 
 # ==================== 5. 個人補運及補財庫 ====================
 with tab5:
@@ -1029,7 +1106,7 @@ with tab5:
       pending_save_message = f"{year_p} 年個人補運及補財庫資料"
 
   st.subheader("📊 個人補運及補財庫人數總覽表")
-  st.dataframe(st.session_state.data_personal, use_container_width=True)
+  st.dataframe(st.session_state.data_personal, width="stretch")
 
   df_personal = st.session_state.data_personal
   fig_personal = make_subplots(specs=[[{"secondary_y": True}]])
@@ -1085,7 +1162,7 @@ with tab5:
           ),
       ],
   )
-  st.plotly_chart(fig_personal, use_container_width=True)
+  st.plotly_chart(fig_personal, width="stretch")
 
 # ==================== 6. 普度 ====================
 with tab6:
@@ -1126,7 +1203,7 @@ with tab6:
       pending_save_message = f"{year_pudu} 年普度資料"
 
   st.subheader("📊 普度人數總覽表")
-  st.dataframe(st.session_state.data_pudu, use_container_width=True)
+  st.dataframe(st.session_state.data_pudu, width="stretch")
 
   df_pudu = st.session_state.data_pudu
   fig_pudu = go.Figure()
@@ -1151,7 +1228,7 @@ with tab6:
       "pudu",
       [("count", "普度人數", df_pudu, ["普度人數"], None)],
   )
-  st.plotly_chart(fig_pudu, use_container_width=True)
+  st.plotly_chart(fig_pudu, width="stretch")
 
 # ==================== 7. 年度看板 ====================
 with tab7:
@@ -1237,6 +1314,13 @@ with tab7:
       else:
           st.session_state.sync_google_sheets_pending = False
           st.session_state.google_sheets_sync_error = None
+          try:
+              save_google_sheet_snapshot(annual_summary)
+          except sqlite3.Error as error:
+              st.warning(
+                  "已成功同步 Google 試算表，但無法更新本機快取："
+                  f"{error}"
+              )
           if pending_save_message:
               st.success(
                   f"成功儲存並同步 {pending_save_message} 至 Google Sheets。"
@@ -1249,9 +1333,9 @@ with tab7:
       )
 
   st.subheader("📋 各年度活動報名人數總表")
-  st.dataframe(annual_summary, use_container_width=True, hide_index=True)
+  st.dataframe(annual_summary, width="stretch", hide_index=True)
   st.subheader("📊 各類活動報名人數總計表")
-  st.dataframe(annual_category_totals, use_container_width=True, hide_index=True)
+  st.dataframe(annual_category_totals, width="stretch", hide_index=True)
 
   years = annual_summary["年份"].tolist()
   if not years:
@@ -1325,6 +1409,6 @@ with tab7:
               fig_breakdown.update_yaxes(rangemode="tozero")
               st.plotly_chart(
                   fig_breakdown,
-                  use_container_width=True,
+                  width="stretch",
                   key=f"dashboard_{side}_breakdown",
               )
