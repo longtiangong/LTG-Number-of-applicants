@@ -1431,10 +1431,12 @@ with tab7:
                   int(year_data[option_columns[option]])
                   for option in selected_options
               ]
+              chart_options = [*selected_options, "總計"]
+              bar_values.append(sum(bar_values))
               fig_comparison.add_trace(
                   go.Bar(
                       name=f"{selected_year}年",
-                      x=selected_options,
+                      x=chart_options,
                       y=bar_values,
                       text=bar_values,
                       textposition="outside",
