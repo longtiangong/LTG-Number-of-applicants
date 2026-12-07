@@ -1,6 +1,7 @@
 const SPREADSHEET_ID = "1o-fNJFaLhUBlvTntAr7ZU84RHxm-IkLwcyX7DAhUF7s";
 const ANNUAL_SHEET_NAME = "各年度活動報名人數總表";
 const CATEGORY_SHEET_NAME = "各類活動報名人數總計表";
+const DASHBOARD_CHART_SHEET_NAME = "各年度報名人數圖";
 const ANNUAL_HEADERS = [
   "年份",
   "祭改人數",
@@ -26,8 +27,9 @@ const CATEGORY_HEADERS = [
   "光明燈總計",
   "太歲總計",
   "正月年斗總計",
-  "三月全家補運及補財庫總計",
-  "個人補運及補財庫總計",
+  "全家補運總計",
+  "個人補運總計",
+  "補財庫總計",
   "普度總計",
 ];
 
@@ -59,6 +61,11 @@ function doPost(event) {
       return jsonOutput_({ ok: true });
     }
 
+    if (request.action === "save_chart") {
+      saveDashboardChart_(request.chart);
+      return jsonOutput_({ ok: true });
+    }
+
     throw new Error("Unsupported action.");
   } catch (error) {
     return jsonOutput_({
@@ -66,6 +73,76 @@ function doPost(event) {
       error: String(error && error.message ? error.message : error),
     });
   }
+}
+
+function saveDashboardChart_(chart) {
+  if (
+    !chart ||
+    typeof chart.image !== "string" ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(chart.image) ||
+    typeof chart.activity !== "string" ||
+    !Array.isArray(chart.years) ||
+    chart.years.length === 0 ||
+    !chart.years.every(
+      (year) => Number.isSafeInteger(year) && year >= 2000 && year <= 2100,
+    ) ||
+    !Array.isArray(chart.options) ||
+    chart.options.length === 0 ||
+    !chart.options.every((option) => typeof option === "string")
+  ) {
+    throw new Error("圖表截圖資料格式不正確。");
+  }
+
+  const imageBytes = Utilities.base64Decode(chart.image);
+  if (imageBytes.length > 8 * 1024 * 1024) {
+    throw new Error("圖表截圖檔案不可大於 8 MB。");
+  }
+
+  const sheet = getOrCreateSheet_(DASHBOARD_CHART_SHEET_NAME);
+  const metadataRow = getNextDashboardChartRow_(sheet);
+  const imageRow = metadataRow + 1;
+  const savedAt = new Date();
+  const filename = `dashboard-${savedAt.getTime()}.png`;
+  const image = sheet.insertImage(
+    Utilities.newBlob(imageBytes, "image/png", filename),
+    1,
+    imageRow,
+  );
+  image.setWidth(1200);
+  image.setHeight(700);
+  image.setAltTextTitle(`${chart.activity}歷年報名人數比較`);
+  image.setAltTextDescription(
+    `年份：${chart.years.join("、")}；項目／月份：${chart.options.join("、")}`,
+  );
+  sheet
+    .getRange(metadataRow, 1, 1, 8)
+    .setValues([
+      [
+        "活動",
+        chart.activity,
+        "年份",
+        chart.years.join("、"),
+        "項目／月份",
+        chart.options.join("、"),
+        "儲存時間",
+        savedAt,
+      ],
+    ]);
+  sheet.getRange(metadataRow, 8).setNumberFormat("yyyy-mm-dd hh:mm:ss");
+}
+
+function getNextDashboardChartRow_(sheet) {
+  let nextRow = Math.max(1, sheet.getLastRow() + 1);
+  sheet.getImages().forEach((image) => {
+    let remainingHeight = image.getHeight();
+    let row = image.getAnchorCell().getRow();
+    while (remainingHeight > 0) {
+      remainingHeight -= sheet.getRowHeight(row);
+      row += 1;
+    }
+    nextRow = Math.max(nextRow, row + 1);
+  });
+  return nextRow;
 }
 
 function readAnnualSummaryCached_() {
