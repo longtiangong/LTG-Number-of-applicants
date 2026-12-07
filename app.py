@@ -1250,6 +1250,7 @@ with tab6:
   st.plotly_chart(fig_pudu, width="stretch")
 
 # ==================== 7. 年度看板 ====================
+# * 12071315 看板可同圖比較多個年份，共用 Y 軸
 with tab7:
   st.header("📈 歷年活動報名人數看板")
 
