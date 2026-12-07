@@ -2,6 +2,8 @@ const SPREADSHEET_ID = "1o-fNJFaLhUBlvTntAr7ZU84RHxm-IkLwcyX7DAhUF7s";
 const ANNUAL_SHEET_NAME = "各年度活動報名人數總表";
 const CATEGORY_SHEET_NAME = "各類活動報名人數總計表";
 const DASHBOARD_CHART_SHEET_NAME = "各年度報名人數圖";
+const MAX_DASHBOARD_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_DASHBOARD_IMAGE_PIXELS = 1000000;
 const ANNUAL_HEADERS = [
   "年份",
   "祭改人數",
@@ -94,8 +96,24 @@ function saveDashboardChart_(chart) {
   }
 
   const imageBytes = Utilities.base64Decode(chart.image);
-  if (imageBytes.length > 8 * 1024 * 1024) {
-    throw new Error("圖表截圖檔案不可大於 8 MB。");
+  if (imageBytes.length > MAX_DASHBOARD_IMAGE_BYTES) {
+    throw new Error("圖表截圖檔案不可大於 2 MB。");
+  }
+  const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (
+    imageBytes.length < 24 ||
+    !pngSignature.every((byte, index) => (imageBytes[index] & 0xff) === byte)
+  ) {
+    throw new Error("圖表截圖不是有效的 PNG 檔案。");
+  }
+  const imageWidth = readPngUint32_(imageBytes, 16);
+  const imageHeight = readPngUint32_(imageBytes, 20);
+  if (
+    imageWidth === 0 ||
+    imageHeight === 0 ||
+    imageWidth * imageHeight > MAX_DASHBOARD_IMAGE_PIXELS
+  ) {
+    throw new Error("圖表截圖不可超過 100 萬像素。");
   }
 
   const sheet = getOrCreateSheet_(DASHBOARD_CHART_SHEET_NAME);
@@ -108,8 +126,8 @@ function saveDashboardChart_(chart) {
     1,
     imageRow,
   );
-  image.setWidth(1200);
-  image.setHeight(700);
+  image.setWidth(imageWidth);
+  image.setHeight(imageHeight);
   image.setAltTextTitle(`${chart.activity}歷年報名人數比較`);
   image.setAltTextDescription(
     `年份：${chart.years.join("、")}；項目／月份：${chart.options.join("、")}`,
@@ -129,6 +147,15 @@ function saveDashboardChart_(chart) {
       ],
     ]);
   sheet.getRange(metadataRow, 8).setNumberFormat("yyyy-mm-dd hh:mm:ss");
+}
+
+function readPngUint32_(bytes, offset) {
+  return (
+    (bytes[offset] & 0xff) * 0x1000000 +
+    (bytes[offset + 1] & 0xff) * 0x10000 +
+    (bytes[offset + 2] & 0xff) * 0x100 +
+    (bytes[offset + 3] & 0xff)
+  );
 }
 
 function getNextDashboardChartRow_(sheet) {

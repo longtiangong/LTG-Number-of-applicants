@@ -241,7 +241,9 @@ def sync_dashboard_to_google_sheets(
 def save_dashboard_chart_to_google_sheets(
     endpoint, token, figure, activity, years, options
 ):
-    image = figure.to_image(format="png", width=1200, height=700, scale=2)
+    image = figure.to_image(format="png", width=1000, height=600, scale=1)
+    if len(image) > 2 * 1024 * 1024:
+        raise ValueError("圖表截圖超過 Google Sheets 的 2 MB 限制。")
     call_google_apps_script(
         endpoint,
         token,
