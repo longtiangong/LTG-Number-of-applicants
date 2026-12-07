@@ -1447,6 +1447,12 @@ with tab7:
               yaxis_title="報名人數",
               template="plotly_white",
               barmode="group",
+              font={
+                  "family": (
+                      "Noto Sans CJK TC, Arial Unicode MS, "
+                      "PingFang TC, sans-serif"
+                  )
+              },
           )
           fig_comparison.update_yaxes(rangemode="tozero")
           st.plotly_chart(
