@@ -1,4 +1,5 @@
 streamlit
 pandas
-plotly
+plotly>=5.24,<6
+kaleido==0.2.1
 requests

@@ -1,3 +1,4 @@
+import base64
 import hmac
 import json
 import math
@@ -233,6 +234,23 @@ def sync_dashboard_to_google_sheets(
         category_totals={
             "headers": annual_category_totals.columns.tolist(),
             "rows": annual_category_totals.values.tolist(),
+        },
+    )
+
+
+def save_dashboard_chart_to_google_sheets(
+    endpoint, token, figure, activity, years, options
+):
+    image = figure.to_image(format="png", width=1200, height=700, scale=2)
+    call_google_apps_script(
+        endpoint,
+        token,
+        "save_chart",
+        chart={
+            "image": base64.b64encode(image).decode("ascii"),
+            "activity": activity,
+            "years": [int(year) for year in years],
+            "options": options,
         },
     )
 
@@ -1276,8 +1294,13 @@ with tab7:
           "5000元年斗",
           "6000元年斗",
       ],
-      "三月全家補運及補財庫": ["全家補運人數", "補財庫人數"],
-      "個人補運及補財庫": personal_count_columns,
+      "全家補運": ["全家補運人數"],
+      "個人補運": ["六月補運人數", "九月補運人數"],
+      "補財庫": [
+          "補財庫人數",
+          "六月補財庫人數",
+          "九月補財庫人數",
+      ],
       "普度": ["普度人數"],
   }
   annual_category_totals = annual_summary[["年份"]].copy()
@@ -1347,72 +1370,115 @@ with tab7:
           list(activity_columns),
           key="dashboard_activity",
       )
-      left_year, right_year = st.columns(2)
-      with left_year:
-          selected_left_year = st.selectbox(
-              "左側圖表年份",
-              years,
-              index=max(0, len(years) - 2),
-              key="dashboard_left_year",
-          )
-      with right_year:
-          selected_right_year = st.selectbox(
-              "右側圖表年份",
-              years,
-              index=len(years) - 1,
-              key="dashboard_right_year",
-          )
+      selected_years = st.multiselect(
+          "選擇比較年份",
+          years,
+          default=years[-2:],
+          key="dashboard_years",
+      )
 
-      chart_columns = st.columns(2)
-      for chart_column, selected_year, side in (
-          (chart_columns[0], selected_left_year, "left"),
-          (chart_columns[1], selected_right_year, "right"),
-      ):
-          with chart_column:
-              activity_count_columns = activity_columns[selected_activity]
+      activity_options = {
+          "祭改": {"祭改": "祭改人數"},
+          "光明燈": {
+              "300元光明燈": "300元光明燈",
+              "500元光明燈": "500元光明燈",
+          },
+          "太歲": {
+              "300元太歲": "300元太歲",
+              "500元太歲": "500元太歲",
+          },
+          "正月年斗": {
+              "1000元年斗": "1000元年斗",
+              "3000元年斗": "3000元年斗",
+              "5000元年斗": "5000元年斗",
+              "6000元年斗": "6000元年斗",
+          },
+          "全家補運": {"三月": "全家補運人數"},
+          "個人補運": {
+              "六月": "六月補運人數",
+              "九月": "九月補運人數",
+          },
+          "補財庫": {
+              "三月": "補財庫人數",
+              "六月": "六月補財庫人數",
+              "九月": "九月補財庫人數",
+          },
+          "普度": {"普度": "普度人數"},
+      }
+      available_options = list(activity_options[selected_activity])
+      selected_options = st.multiselect(
+          "選擇比較項目／月份",
+          available_options,
+          default=available_options,
+          key=f"dashboard_options_{selected_activity}",
+      )
+
+      if not selected_years:
+          st.info("請至少選擇一個比較年份。")
+      elif not selected_options:
+          st.info("請至少選擇一個比較項目／月份。")
+      else:
+          option_columns = activity_options[selected_activity]
+          fig_comparison = go.Figure()
+          for selected_year in selected_years:
               year_data = annual_summary.loc[
                   annual_summary["年份"] == selected_year
               ].iloc[0]
-              bar_labels = [
-                  column.removesuffix("人數")
-                  for column in activity_count_columns
-              ]
               bar_values = [
-                  int(year_data[column]) for column in activity_count_columns
+                  int(year_data[option_columns[option]])
+                  for option in selected_options
               ]
-              bar_labels.append("總計")
-              bar_values.append(sum(bar_values))
-
-              fig_breakdown = go.Figure(
+              fig_comparison.add_trace(
                   go.Bar(
-                      x=bar_labels,
+                      name=f"{selected_year}年",
+                      x=selected_options,
                       y=bar_values,
                       text=bar_values,
                       textposition="outside",
-                      marker_color=[
-                          "steelblue"
-                          if label != "總計"
-                          else "darkorange"
-                          for label in bar_labels
-                      ],
-                      hovertemplate=(
-                          "%{x}: %{y}人<extra></extra>"
-                      ),
+                      hovertemplate="%{x}: %{y}人<extra>%{fullData.name}</extra>",
                   )
               )
-              fig_breakdown.update_layout(
-                  title=f"{selected_year}年{selected_activity}報名人數",
-                  xaxis_title="方案／項目",
-                  yaxis_title="報名人數",
-                  template="plotly_white",
-                  showlegend=False,
-              )
-              fig_breakdown.update_yaxes(rangemode="tozero")
-              st.plotly_chart(
-                  fig_breakdown,
-                  width="stretch",
-                  key=f"dashboard_{side}_breakdown",
-              )
+          fig_comparison.update_layout(
+              title=f"{selected_activity}歷年報名人數比較",
+              xaxis_title="方案／月份",
+              yaxis_title="報名人數",
+              template="plotly_white",
+              barmode="group",
+          )
+          fig_comparison.update_yaxes(rangemode="tozero")
+          st.plotly_chart(
+              fig_comparison,
+              width="stretch",
+              key="dashboard_annual_comparison",
+          )
+
+          if st.button(
+              "儲存圖表截圖至「各年度報名人數圖」",
+              key="save_annual_dashboard_chart",
+              disabled=not google_sheets_configured,
+              help=(
+                  None
+                  if google_sheets_configured
+                  else "請先設定 Google Apps Script 網址與 Token。"
+              ),
+          ):
+              try:
+                  save_dashboard_chart_to_google_sheets(
+                      google_apps_script_url,
+                      google_apps_script_token,
+                      fig_comparison,
+                      selected_activity,
+                      selected_years,
+                      selected_options,
+                  )
+              except (
+                  requests.exceptions.RequestException,
+                  RuntimeError,
+                  ValueError,
+              ) as error:
+                  st.error(f"圖表截圖儲存失敗：{error}")
+              else:
+                  st.success("圖表截圖已儲存至 Google Sheets。")
 
 
 ### 本次調整重點
